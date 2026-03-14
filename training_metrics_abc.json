@@ -1,0 +1,73 @@
+{
+  "accuracy": 1.0,
+  "precision_macro": 1.0,
+  "recall_macro": 1.0,
+  "f1_macro": 1.0,
+  "epochs_ran": 60,
+  "class_count": 3,
+  "input_feature_count": 88,
+  "labels": [
+    "A",
+    "B",
+    "C"
+  ],
+  "class_distribution": {
+    "A": 4264,
+    "B": 2206,
+    "C": 1199
+  },
+  "synthetic_training_samples": {
+    "1": 1317,
+    "2": 1962
+  },
+  "confusion_matrix": [
+    [
+      853,
+      0,
+      0
+    ],
+    [
+      0,
+      441,
+      0
+    ],
+    [
+      0,
+      0,
+      240
+    ]
+  ],
+  "classification_report": {
+    "A": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 853
+    },
+    "B": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 441
+    },
+    "C": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 240
+    },
+    "accuracy": 1.0,
+    "macro avg": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 1534
+    },
+    "weighted avg": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 1534
+    }
+  }
+}

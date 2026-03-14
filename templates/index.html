@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ISL Browser Studio</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="hero fade-up">
+      <div>
+        <p class="eyebrow">Local Browser Studio</p>
+        <h1>Indian Sign Language Detector</h1>
+        <p class="hero-copy">
+          Stream the webcam, tune detection confidence, and switch between the broader symbol model
+          and the focused A/B/C accuracy model without leaving the browser.
+        </p>
+      </div>
+      <div class="hero-status" id="connection-card">
+        <span class="pulse-dot"></span>
+        <div>
+          <p class="status-label">Live Session</p>
+          <p class="status-value" id="session-status">Connecting</p>
+        </div>
+      </div>
+    </header>
+
+    <main class="dashboard">
+      <section class="stream-panel card fade-up">
+        <div class="card-head">
+          <div>
+            <p class="section-kicker">Live Vision</p>
+            <h2>Camera Feed</h2>
+          </div>
+          <div class="metric-row">
+            <span class="metric-pill" id="fps-pill">FPS --</span>
+            <span class="metric-pill metric-pill-accent" id="model-pill">Model --</span>
+          </div>
+        </div>
+        <div class="stream-frame">
+          <img id="video-stream" src="{{ url_for('video_feed') }}" alt="Live ISL camera stream">
+        </div>
+      </section>
+
+      <aside class="control-stack">
+        <section class="card spotlight fade-up">
+          <p class="section-kicker">Current Output</p>
+          <div class="prediction-line">
+            <span id="prediction-value">...</span>
+          </div>
+          <div class="prediction-grid">
+            <div>
+              <span class="mini-label">Confidence</span>
+              <strong id="confidence-value">--</strong>
+            </div>
+            <div>
+              <span class="mini-label">Margin</span>
+              <strong id="margin-value">--</strong>
+            </div>
+          </div>
+        </section>
+
+        <section class="card fade-up">
+          <div class="card-head compact">
+            <div>
+              <p class="section-kicker">Model Control</p>
+              <h2>Switch Detector</h2>
+            </div>
+          </div>
+          <label class="field">
+            <span>Active model</span>
+            <select id="model-select"></select>
+          </label>
+          <p class="helper-copy" id="model-description">Loading model details...</p>
+        </section>
+
+        <section class="card fade-up">
+          <div class="card-head compact">
+            <div>
+              <p class="section-kicker">Precision Tuning</p>
+              <h2>Detection Settings</h2>
+            </div>
+          </div>
+          <form id="settings-form" class="settings-form">
+            <label class="field">
+              <span>Confidence threshold</span>
+              <input id="confidence-threshold" type="range" min="0.5" max="0.95" step="0.01">
+              <strong id="confidence-threshold-value">0.70</strong>
+            </label>
+            <label class="field">
+              <span>Margin threshold</span>
+              <input id="margin-threshold" type="range" min="0.02" max="0.4" step="0.01">
+              <strong id="margin-threshold-value">0.12</strong>
+            </label>
+            <button class="action-button" type="submit">Apply Settings</button>
+          </form>
+        </section>
+      </aside>
+
+      <section class="card transcript-card fade-up">
+        <div class="card-head">
+          <div>
+            <p class="section-kicker">Captured Output</p>
+            <h2>Text Pad</h2>
+          </div>
+          <div class="action-row">
+            <button class="ghost-button" id="backspace-button" type="button">Backspace</button>
+            <button class="action-button" id="clear-button" type="button">Clear</button>
+          </div>
+        </div>
+        <div class="transcript-box" id="captured-text">Waiting for signs...</div>
+        <div class="info-strip">
+          <span class="info-chip" id="release-chip">Ready for next gesture</span>
+          <span class="info-chip" id="error-chip">Camera status normal</span>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script id="bootstrap-data" type="application/json">
+    {{ {"models": models, "status": initial_status}|tojson }}
+  </script>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
