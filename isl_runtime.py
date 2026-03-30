@@ -47,6 +47,7 @@ class ModelConfig:
 @dataclass
 class RuntimeConfig:
     camera_index: int = 0
+    camera_probe_limit: int = 4
     confidence_threshold: float = 0.7
     margin_threshold: float = 0.12
     history_size: int = 6
@@ -65,6 +66,35 @@ def load_classifier(model_path: Path):
     if not resolved_model_path.exists():
         raise FileNotFoundError(f"Model file not found: {resolved_model_path}")
     return keras.models.load_model(str(resolved_model_path))
+
+
+def open_camera(camera_index: int) -> cv2.VideoCapture:
+    attempts: list[tuple[str, cv2.VideoCapture]] = []
+    backend_candidates: list[tuple[str, int | None]] = [("default", None)]
+
+    if hasattr(cv2, "CAP_DSHOW"):
+        backend_candidates.insert(0, ("DirectShow", cv2.CAP_DSHOW))
+    if hasattr(cv2, "CAP_MSMF"):
+        backend_candidates.append(("MediaFoundation", cv2.CAP_MSMF))
+
+    for backend_name, backend_id in backend_candidates:
+        cap = cv2.VideoCapture(camera_index) if backend_id is None else cv2.VideoCapture(camera_index, backend_id)
+        if cap.isOpened():
+            return cap
+        attempts.append((backend_name, cap))
+
+    for _, cap in attempts:
+        cap.release()
+
+    tried_backends = ", ".join(backend_name for backend_name, _ in backend_candidates)
+    raise RuntimeError(f"Unable to open camera index {camera_index}. Tried backends: {tried_backends}.")
+
+
+def build_camera_options(selected_index: int, probe_limit: int) -> list[int]:
+    indices = list(range(max(0, probe_limit) + 1))
+    if selected_index not in indices:
+        indices.append(selected_index)
+    return sorted(set(indices))
 
 
 def create_default_models() -> list[ModelConfig]:
@@ -155,11 +185,8 @@ class ISLDetectorRuntime:
             raise ValueError("No usable models were found in the project directory.")
 
         self.lock = threading.Lock()
-        self.cap = cv2.VideoCapture(self.config.camera_index)
-        if not self.cap.isOpened():
-            raise RuntimeError(
-                f"Unable to open camera index {self.config.camera_index}. Try a different camera index."
-            )
+        self.cap = open_camera(self.config.camera_index)
+        self.camera_options = build_camera_options(self.config.camera_index, self.config.camera_probe_limit)
 
         self.hands = mp_hands.Hands(
             model_complexity=self.config.model_complexity,
@@ -182,16 +209,32 @@ class ISLDetectorRuntime:
         self.awaiting_release = False
         self.frames_without_valid_hand = self.config.release_frames
         self.last_prediction: str | None = None
+        self.last_preview_label: str | None = None
         self.last_confidence = 0.0
         self.last_margin = 0.0
         self.last_fps = 0.0
         self.last_error = ""
+        self.last_hint = "Show one sign clearly in front of the camera."
         self.previous_frame_time = time.time()
 
         self.set_model(selected_model_id)
 
     def available_models(self) -> list[dict[str, str]]:
         return [model.to_dict() for model in self.models.values()]
+
+    def _reset_runtime_state(self, hint: str, clear_text: bool = False) -> None:
+        if clear_text:
+            self.captured_text = ""
+        self.awaiting_release = False
+        self.frames_without_valid_hand = self.config.release_frames
+        self.last_prediction = None
+        self.last_preview_label = None
+        self.last_confidence = 0.0
+        self.last_margin = 0.0
+        self.last_error = ""
+        self.last_hint = hint
+        self.previous_frame_time = time.time()
+        self.smoother.clear()
 
     def set_model(self, model_id: str) -> None:
         if model_id not in self.models:
@@ -214,18 +257,36 @@ class ISLDetectorRuntime:
             self.input_size = input_size
             self.active_model_id = model_config.id
             self.active_model_name = model_config.name
-            self.captured_text = ""
-            self.awaiting_release = False
-            self.frames_without_valid_hand = self.config.release_frames
-            self.last_prediction = None
-            self.last_confidence = 0.0
-            self.last_margin = 0.0
-            self.smoother.clear()
+            self._reset_runtime_state("Model switched. Show one sign clearly in front of the camera.", clear_text=True)
 
     def update_thresholds(self, confidence_threshold: float, margin_threshold: float) -> None:
         with self.lock:
             self.config.confidence_threshold = max(0.0, min(1.0, confidence_threshold))
             self.config.margin_threshold = max(0.0, min(1.0, margin_threshold))
+
+    def set_camera_index(self, camera_index: int) -> None:
+        with self.lock:
+            if camera_index == self.config.camera_index:
+                self.last_hint = f"Camera index {camera_index} is already active."
+                return
+
+            previous_cap = self.cap
+            previous_index = self.config.camera_index
+            new_cap = open_camera(camera_index)
+
+            self.cap = new_cap
+            self.config.camera_index = camera_index
+            self.camera_options = build_camera_options(camera_index, self.config.camera_probe_limit)
+            self._reset_runtime_state(f"Switched to camera index {camera_index}.")
+
+            if previous_cap.isOpened():
+                previous_cap.release()
+
+            if previous_index != camera_index:
+                self.last_hint = (
+                    f"Switched to camera index {camera_index}. "
+                    "If this is not the right feed, try another index from the list."
+                )
 
     def clear_text(self) -> None:
         with self.lock:
@@ -243,7 +304,10 @@ class ISLDetectorRuntime:
             return {
                 "active_model_id": self.active_model_id,
                 "active_model_name": self.active_model_name,
+                "camera_index": self.config.camera_index,
+                "camera_options": self.camera_options,
                 "prediction": self.last_prediction,
+                "preview_label": self.last_preview_label,
                 "confidence": round(self.last_confidence, 4),
                 "margin": round(self.last_margin, 4),
                 "fps": round(self.last_fps, 2),
@@ -252,6 +316,7 @@ class ISLDetectorRuntime:
                 "confidence_threshold": self.config.confidence_threshold,
                 "margin_threshold": self.config.margin_threshold,
                 "error": self.last_error,
+                "hint": self.last_hint,
             }
 
     def _build_error_frame(self, message: str) -> np.ndarray:
@@ -272,98 +337,117 @@ class ISLDetectorRuntime:
 
     def read_processed_frame(self) -> np.ndarray:
         with self.lock:
-            success, frame = self.cap.read()
-            if not success:
-                self.last_error = "Unable to read a frame from the webcam."
-                return self._build_error_frame(self.last_error)
+            try:
+                success, frame = self.cap.read()
+                if not success:
+                    self.last_error = "Unable to read a frame from the webcam."
+                    self.last_hint = "Try restarting the app or switching to a different camera index."
+                    return self._build_error_frame(self.last_error)
 
-            if self.config.mirror:
-                frame = cv2.flip(frame, 1)
+                if self.config.mirror:
+                    frame = cv2.flip(frame, 1)
 
-            rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            rgb_frame.flags.writeable = False
-            results = self.hands.process(rgb_frame)
+                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                rgb_frame.flags.writeable = False
+                results = self.hands.process(rgb_frame)
 
-            accepted_label = None
-            stable_label = None
-            confidence = 0.0
-            confidence_margin = 0.0
-            self.last_error = ""
+                accepted_label = None
+                stable_label = None
+                preview_label = None
+                confidence = 0.0
+                confidence_margin = 0.0
+                self.last_error = ""
 
-            if results.multi_hand_landmarks:
-                hand_landmarks = results.multi_hand_landmarks[0]
-                mp_drawing.draw_landmarks(
-                    frame,
-                    hand_landmarks,
-                    mp_hands.HAND_CONNECTIONS,
-                    mp_drawing_styles.get_default_hand_landmarks_style(),
-                    mp_drawing_styles.get_default_hand_connections_style(),
-                )
-
-                landmark_list = calc_landmark_list(frame, hand_landmarks)
-                normalized_landmarks = pre_process_landmark(landmark_list)
-                enriched_landmarks = build_feature_vector(normalized_landmarks)
-
-                if self.input_size == len(normalized_landmarks):
-                    model_features = normalized_landmarks
-                elif self.input_size == len(enriched_landmarks):
-                    model_features = enriched_landmarks
-                else:
-                    raise ValueError(
-                        f"Model expects {self.input_size} features, but detector can only produce "
-                        f"{len(normalized_landmarks)} or {len(enriched_landmarks)}."
+                if results.multi_hand_landmarks:
+                    hand_landmarks = results.multi_hand_landmarks[0]
+                    mp_drawing.draw_landmarks(
+                        frame,
+                        hand_landmarks,
+                        mp_hands.HAND_CONNECTIONS,
+                        mp_drawing_styles.get_default_hand_landmarks_style(),
+                        mp_drawing_styles.get_default_hand_connections_style(),
                     )
 
-                features = np.asarray([model_features], dtype=np.float32)
-                probabilities = self.model.predict(features, verbose=0)[0]
-                sorted_indices = np.argsort(probabilities)[::-1]
-                best_index = int(sorted_indices[0])
-                second_best_index = int(sorted_indices[1]) if len(sorted_indices) > 1 else best_index
-                confidence = float(probabilities[best_index])
-                second_confidence = float(probabilities[second_best_index]) if len(sorted_indices) > 1 else 0.0
-                confidence_margin = confidence - second_confidence
+                    landmark_list = calc_landmark_list(frame, hand_landmarks)
+                    normalized_landmarks = pre_process_landmark(landmark_list)
+                    enriched_landmarks = build_feature_vector(normalized_landmarks)
 
-                if (
-                    confidence >= self.config.confidence_threshold
-                    and confidence_margin >= self.config.margin_threshold
-                ):
-                    accepted_label = self.labels[best_index]
-                    self.frames_without_valid_hand = 0
+                    if self.input_size == len(normalized_landmarks):
+                        model_features = normalized_landmarks
+                    elif self.input_size == len(enriched_landmarks):
+                        model_features = enriched_landmarks
+                    else:
+                        raise ValueError(
+                            f"Model expects {self.input_size} features, but detector can only produce "
+                            f"{len(normalized_landmarks)} or {len(enriched_landmarks)}."
+                        )
+
+                    features = np.asarray([model_features], dtype=np.float32)
+                    probabilities = self.model.predict(features, verbose=0)[0]
+                    sorted_indices = np.argsort(probabilities)[::-1]
+                    best_index = int(sorted_indices[0])
+                    second_best_index = int(sorted_indices[1]) if len(sorted_indices) > 1 else best_index
+                    preview_label = self.labels[best_index]
+                    confidence = float(probabilities[best_index])
+                    second_confidence = float(probabilities[second_best_index]) if len(sorted_indices) > 1 else 0.0
+                    confidence_margin = confidence - second_confidence
+
+                    if (
+                        confidence >= self.config.confidence_threshold
+                        and confidence_margin >= self.config.margin_threshold
+                    ):
+                        accepted_label = preview_label
+                        self.frames_without_valid_hand = 0
+                        self.last_hint = "Prediction passed the thresholds."
+                    else:
+                        self.frames_without_valid_hand += 1
+                        self.last_hint = (
+                            f"Best guess is {preview_label}. Lower the sliders if the app feels too strict."
+                        )
+
+                    stable_label = self.smoother.update(accepted_label)
+                    if stable_label is not None and not self.awaiting_release:
+                        self.captured_text = (self.captured_text + stable_label)[-self.config.max_text_length :]
+                        self.awaiting_release = True
+                        self.last_hint = "Gesture accepted. Remove your hand before showing the next sign."
                 else:
                     self.frames_without_valid_hand += 1
+                    stable_label = self.smoother.update(None)
+                    self.last_hint = "No hand detected. Keep one hand centered and well lit."
 
-                stable_label = self.smoother.update(accepted_label)
-                if stable_label is not None and not self.awaiting_release:
-                    self.captured_text = (self.captured_text + stable_label)[-self.config.max_text_length :]
-                    self.awaiting_release = True
-            else:
-                self.frames_without_valid_hand += 1
-                stable_label = self.smoother.update(None)
+                if self.frames_without_valid_hand >= self.config.release_frames:
+                    self.awaiting_release = False
+                    self.smoother.clear()
 
-            if self.frames_without_valid_hand >= self.config.release_frames:
-                self.awaiting_release = False
-                self.smoother.clear()
+                current_time = time.time()
+                fps = 1.0 / max(current_time - self.previous_frame_time, 1e-6)
+                self.previous_frame_time = current_time
 
-            current_time = time.time()
-            fps = 1.0 / max(current_time - self.previous_frame_time, 1e-6)
-            self.previous_frame_time = current_time
+                self.last_preview_label = preview_label
+                self.last_prediction = stable_label if stable_label is not None else accepted_label
+                self.last_confidence = confidence
+                self.last_margin = confidence_margin
+                self.last_fps = fps
 
-            self.last_prediction = stable_label if stable_label is not None else accepted_label
-            self.last_confidence = confidence
-            self.last_margin = confidence_margin
-            self.last_fps = fps
-
-            draw_overlay(
-                image=frame,
-                label=self.last_prediction,
-                confidence=confidence,
-                margin=confidence_margin,
-                captured_text=self.captured_text,
-                awaiting_release=self.awaiting_release,
-                fps=fps,
-                model_name=self.active_model_name,
-            )
-            return frame
+                draw_overlay(
+                    image=frame,
+                    label=self.last_prediction if self.last_prediction is not None else self.last_preview_label,
+                    confidence=confidence,
+                    margin=confidence_margin,
+                    captured_text=self.captured_text,
+                    awaiting_release=self.awaiting_release,
+                    fps=fps,
+                    model_name=self.active_model_name,
+                )
+                return frame
+            except Exception as exc:
+                self.last_prediction = None
+                self.last_preview_label = None
+                self.last_confidence = 0.0
+                self.last_margin = 0.0
+                self.last_error = str(exc)
+                self.last_hint = "The runtime hit an internal error while processing the webcam frame."
+                return self._build_error_frame(self.last_error)
 
     def get_jpeg_frame(self) -> bytes:
         frame = self.read_processed_frame()

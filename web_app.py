@@ -90,6 +90,19 @@ def create_app(runtime: ISLDetectorRuntime) -> Flask:
         runtime.update_thresholds(confidence_threshold=confidence_threshold, margin_threshold=margin_threshold)
         return jsonify(runtime.get_status())
 
+    @app.post("/api/camera")
+    def set_camera():
+        payload = request.get_json(silent=True) or {}
+        if "camera_index" not in payload:
+            return jsonify({"error": "camera_index is required"}), 400
+
+        try:
+            camera_index = int(payload["camera_index"])
+            runtime.set_camera_index(camera_index)
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(runtime.get_status())
+
     @app.post("/api/text/clear")
     def clear_text():
         runtime.clear_text()

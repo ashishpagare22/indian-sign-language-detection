@@ -291,6 +291,10 @@ body::before {
   margin-bottom: 0;
 }
 
+.helper-copy-bottom {
+  margin-top: 14px;
+}
+
 .transcript-card {
   grid-column: 1 / -1;
 }

@@ -49,6 +49,7 @@
           <div class="prediction-line">
             <span id="prediction-value">...</span>
           </div>
+          <p class="helper-copy" id="preview-copy">Waiting for the first confident preview...</p>
           <div class="prediction-grid">
             <div>
               <span class="mini-label">Confidence</span>
@@ -59,6 +60,20 @@
               <strong id="margin-value">--</strong>
             </div>
           </div>
+        </section>
+
+        <section class="card fade-up">
+          <div class="card-head compact">
+            <div>
+              <p class="section-kicker">Camera Input</p>
+              <h2>Choose Feed</h2>
+            </div>
+          </div>
+          <label class="field">
+            <span>Camera index</span>
+            <select id="camera-select"></select>
+          </label>
+          <p class="helper-copy" id="camera-copy">Use this if Windows moves Camo to a different index.</p>
         </section>
 
         <section class="card fade-up">
@@ -114,6 +129,7 @@
           <span class="info-chip" id="release-chip">Ready for next gesture</span>
           <span class="info-chip" id="error-chip">Camera status normal</span>
         </div>
+        <p class="helper-copy helper-copy-bottom" id="hint-copy">Show one sign clearly in front of the camera.</p>
       </section>
     </main>
   </div>
