@@ -1,0 +1,9 @@
+Flask==2.2.5
+Flask-Cors==6.0.5
+gunicorn==23.0.0
+tensorflow==2.11.1
+mediapipe==0.10.9
+opencv-python-headless==4.7.0.72
+numpy==1.24.2
+Pillow==9.4.0
+protobuf==3.20.3
